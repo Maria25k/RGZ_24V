@@ -1,0 +1,97 @@
+# ВАРИАНТ «ДО»: стадии последовательно и без кэша pip. Только для замера времени:
+# скопировать в .github/workflows/pipeline.yml во временной ветке, pull request из неё не сливать.
+name: pipeline
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt
+      - run: ruff check .
+
+  test:
+    needs: [lint]
+    runs-on: ubuntu-latest
+    env:
+      POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+      POSTGRES_HOST: localhost
+      POSTGRES_USER: vacation
+      POSTGRES_DB: vacation
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: vacation
+          POSTGRES_USER: vacation
+          POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U vacation -d vacation"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt
+      - run: python -m scripts.create_schema
+      - run: pytest
+
+  build:
+    needs: [test]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t vacation-app:ci .
+
+  deploy:
+    needs: [lint, test, build]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    env:
+      POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Поднять окружение
+        run: docker compose up -d --build
+      - name: Smoke-тест
+        run: |
+          set -euo pipefail
+          BASE=http://localhost:8000
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/health" || true)
+            [ "$code" = "200" ] && break
+            echo "Ожидание /health (попытка $i), код: $code"; sleep 2
+          done
+          [ "$code" = "200" ] || { echo "/health не ответил 200"; exit 1; }
+
+          created=$(curl -fsS -X POST "$BASE/api/v1/leave-requests" \
+            -H 'Content-Type: application/json' -H 'X-Role: employee' -H 'X-Actor: smoke' \
+            -d '{"employee_name":"Smoke Test","department":"QA","vacation_type":"annual","start_date":"2027-03-01","end_date":"2027-03-14","available_days":20}')
+          id=$(echo "$created" | jq -r '.id')
+          [ "$(echo "$created" | jq -r '.status')" = "draft" ] || { echo "$created"; exit 1; }
+
+          after=$(curl -fsS -X POST "$BASE/api/v1/leave-requests/$id/actions/submit" \
+            -H 'Content-Type: application/json' -H 'X-Role: employee' -H 'X-Actor: smoke' \
+            -d '{"comment":"smoke"}')
+          [ "$(echo "$after" | jq -r '.status')" = "on_manager_review" ] || { echo "$after"; exit 1; }
+          echo "Smoke-тест пройден"
+      - name: Логи при ошибке
+        if: failure()
+        run: docker compose logs
+      - name: Остановить окружение
+        if: always()
+        run: docker compose down -v

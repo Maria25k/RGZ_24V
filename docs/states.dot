@@ -1,0 +1,34 @@
+digraph states {
+  rankdir=LR; fontname="DejaVu Sans"; nodesep=0.5; ranksep=1.1;
+  node [shape=box, style="rounded,filled", fillcolor=white, fontname="DejaVu Sans", fontsize=11];
+  edge [fontname="DejaVu Sans", fontsize=10];
+  start [shape=circle, label="", width=0.25, style=filled, fillcolor=black];
+  start -> draft [label="create"];
+  draft [label="draft\nЧерновик", fillcolor="#e8f0fe"];
+  on_manager_review [label="on_manager_review\nНа согласовании у руководителя", fillcolor="white"];
+  on_hr_check [label="on_hr_check\nНа проверке в кадровой службе", fillcolor="white"];
+  on_processing [label="on_processing\nВ оформлении", fillcolor="white"];
+  awaiting_ack [label="awaiting_ack\nОжидает ознакомления сотрудника", fillcolor="white"];
+  completed [label="completed\nОтпуск оформлен", fillcolor="#d4edda", peripheries=2];
+  rejected [label="rejected\nОтказано", fillcolor="#f8d7da", peripheries=2];
+  expired [label="expired\nЗакрыто по сроку", fillcolor="#fff3cd", peripheries=2];
+  cancelled [label="cancelled\nОтозвано сотрудником", fillcolor="#e2e3e5", peripheries=2];
+  draft -> on_manager_review [label="submit"];
+  draft -> cancelled [label="cancel"];
+  on_manager_review -> on_hr_check [label="approve"];
+  on_manager_review -> draft [label="return_for_rework [указан comment]"];
+  on_manager_review -> rejected [label="reject [указан comment]"];
+  on_manager_review -> expired [label="expire [истёк срок 5 рабочих дней]"];
+  on_manager_review -> cancelled [label="cancel"];
+  on_hr_check -> on_processing [label="approve [days_count <= available_days]"];
+  on_hr_check -> rejected [label="reject [days_count > available_days]"];
+  on_hr_check -> cancelled [label="cancel"];
+  on_processing -> on_processing [label="issue_order [accounting_calc_done = false]"];
+  on_processing -> awaiting_ack [label="issue_order [accounting_calc_done = true]"];
+  on_processing -> on_processing [label="calculate_pay [hr_order_done = false]"];
+  on_processing -> awaiting_ack [label="calculate_pay [hr_order_done = true]"];
+  on_processing -> cancelled [label="cancel"];
+  awaiting_ack -> completed [label="acknowledge"];
+  awaiting_ack -> expired [label="expire [истёк срок 3 рабочих дня]"];
+  awaiting_ack -> cancelled [label="cancel"];
+}
